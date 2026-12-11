@@ -102,7 +102,7 @@ section.card { border-inline-start:3px solid var(--c); }
 .ib { width:var(--touch); height:var(--touch); border-radius:var(--control); color:var(--mu); font-size:20px; }
 header .ib,.cp { background:var(--field); border-color:var(--ln); }
 nav {
-  position:fixed; z-index:6; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px;
+  position:fixed; z-index:6; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px;
   bottom:calc(8px + env(safe-area-inset-bottom)); left:max(10px,env(safe-area-inset-left));
   right:max(10px,env(safe-area-inset-right)); max-width:400px; margin:auto; padding:5px;
 }
@@ -229,6 +229,9 @@ label { display:block; font-size:.875rem; color:var(--mu); }
 .emoji-results button:hover,.emoji-results button[aria-pressed=true] { border-color:var(--ac); }
 .emoji-status { margin:5px 0 0; font-size:.875rem; }
 #de,.emoji-results button { font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif; }
+#doms + button + details{margin-top:12px}
+[hidden]{display:none!important}
+button:disabled{opacity:.45;cursor:default}
 </style>
 </head>
 <body>
@@ -250,7 +253,7 @@ const CFG = {
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, setDoc, updateDoc, deleteDoc, getDocs, onSnapshot, query, where } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, setDoc, updateDoc, deleteDoc, getDocs, onSnapshot, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const app = initializeApp(CFG);
 const auth = getAuth(app);
@@ -295,7 +298,7 @@ const EMOJIS = [
 const emojiWords = text => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').match(/[a-z0-9]+/g) || [];
 function renderEmojiResults() {
   const search = $('#emoji-search'), current = $('#de').value.trim();
-  const terms = emojiWords(search.value);
+  const terms = emojiWords(search.value||$('#dn')?.value||'');
   const matches = EMOJIS.filter(([, label]) => {
     const words = emojiWords(label);
     return terms.every(term => words.some(word => word.startsWith(term)));
@@ -317,7 +320,14 @@ const taskRef = id => doc(col('tasks'), id);
 const weekStart = () => wk(Date.now()).getTime();
 const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); };
 const ord = t => t.order ?? t.createdAt ?? 0;   // ordre manuel des tâches (sinon : par date de création)
-const saveDomains = list => setDoc(cfgRef(), { domains: list }).catch(err);
+const saveDomains = list => setDoc(cfgRef(), { domains: list }, { merge:true }).catch(err);
+const activeDomains = () => S.domains.filter(d => !d.closedAt);
+const weeklyGoal = t => t.repeat === 'weekly' && Number.isInteger(t.weeklyGoal) && t.weeklyGoal >= 2 ? t.weeklyGoal : 1;
+function currentWeekEntries(t) {
+  const entries = Array.isArray(t.weekEntries) ? t.weekEntries.filter(x => x.at >= weekStart()) : [];
+  if (t.doneAt >= weekStart() && t.logId && !entries.some(x => x.id === t.logId)) entries.push({ id:t.logId, at:t.doneAt });
+  return entries;
+}
 
 function toast(t) {
   document.querySelectorAll('.toast').forEach(x => x.remove());
@@ -341,6 +351,7 @@ function streak() {
    ============================================================ */
 const repeatOf = t => t.repeat || (t.perWeek > 0 ? 'weekly' : 'none'); // compatible avec l'ancienne version
 function isDone(t) {
+  if (weeklyGoal(t)>1) return currentWeekEntries(t).length>=weeklyGoal(t);
   if (!t.done || !t.doneAt) return false;
   const r = repeatOf(t);
   if (r === 'daily') return dk(t.doneAt) === dk(Date.now());
@@ -351,19 +362,30 @@ function isDone(t) {
 // Une tâche ponctuelle déjà faite disparaît le lendemain (elle reste dans les statistiques)
 const visible = t => !isDone(t) || repeatOf(t) !== 'none' || dk(t.doneAt) === dk(Date.now());
 
-function toggle(id) {
-  const t = S.tasks.find(x => x.id === id); if (!t) return;
-  if (isDone(t)) {                       // décocher : on retire aussi la ligne d'historique
-    if (t.logId) deleteDoc(doc(col('logs'), t.logId)).catch(err);
-    updateDoc(taskRef(id), { done: false, doneAt: null, logId: null }).catch(err);
-    return;
+function toggle(id, undo = false) {
+  const t = S.tasks.find(x => x.id === id);
+  if (!t || dom(t.domainId).closedAt) return;
+  const now=Date.now(), repeat=repeatOf(t), multi=weeklyGoal(t)>1;
+  const entries=multi?currentWeekEntries(t):[];
+  const batch=writeBatch(db);
+  if (undo || isDone(t)) {
+    const entry=multi?entries.pop():t.doneAt?{ id:t.logId, at:t.doneAt }:null;
+    if (!entry || (!multi&&!isDone(t))) return;
+    if (entry.id) batch.delete(doc(col('logs'),entry.id));
+    const previous=entries.at(-1), done=multi&&entries.length>=weeklyGoal(t);
+    batch.update(taskRef(id),{done,doneAt:previous?.at??null,logId:previous?.id??null,
+      ...(multi?{weekEntries:entries}:{}),undoneAt:entry.at});
+  } else {
+    const original=t.undoneAt;
+    const restore=original&&(repeat==='none'||(repeat==='daily'&&dk(original)===dk(now))
+      ||(repeat==='weekly'&&original>=weekStart())||(repeat==='monthly'&&original>=monthStart()));
+    const at=restore?original:now, ref=doc(col('logs'));
+    if(multi)entries.push({id:ref.id,at});
+    batch.set(ref,{domainId:t.domainId,note:t.text,taskId:id,ts:at});
+    batch.update(taskRef(id),{done:!multi||entries.length>=weeklyGoal(t),doneAt:at,logId:ref.id,
+      ...(multi?{weekEntries:entries}:{}),undoneAt:null});
   }
-  const r = doc(col('logs'));            // cocher : on enregistre l'activité
-  setDoc(r, { domainId: t.domainId, note: t.text, taskId: id, ts: Date.now() }).catch(err);
-  updateDoc(taskRef(id), { done: true, doneAt: Date.now(), logId: r.id }).catch(err);
-  S.just = id; setTimeout(() => { S.just = ''; }, 700);
-  const d = dom(t.domainId), n = S.logs.filter(l => dk(l.ts) === dk(Date.now())).length + 1;
-  toast(`Bien joué ! ${d.emoji} ${n} fait${n > 1 ? 'es' : 'e'} aujourd’hui`);
+  batch.commit().catch(err);
 }
 
 /* ============================================================
@@ -371,6 +393,7 @@ function toggle(id) {
    ============================================================ */
 const icons = {
   tasks:'M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01',
+  prios:'m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.6l6.2-.9z',
   stats:'M4 19h16M7 15v-4m5 4V8m5 7V4',
   settings:'M4 7h16M4 17h16M9 4v6m6 4v6',
   edit:'m4 16 11-11 4 4L8 20H4zm9-9 4 4',
@@ -382,28 +405,54 @@ const icon = key => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fi
 const logRow = l => `<div class="lg"><span class="mu">${new Date(l.ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
   <span class="tx">${esc(dom(l.domainId).emoji)} ${esc(l.note || l.sub || 'Activité')}</span></div>`;
 
+function taskRow(t,d,priorityView=false){
+        const ok = isDone(t), sub = { daily: 'Tous les jours', weekly: 'Chaque semaine', monthly: 'Chaque mois' }[repeatOf(t)];
+        const goal=weeklyGoal(t), progress=goal>1?currentWeekEntries(t).length:0;
+        const it = t.items || [], lk = t.links || [];
+        const meta = [goal>1?`🔁 ${progress}/${goal} cette semaine`:sub && '🔁 ' + sub, it.length && `☑ ${it.filter(x => x.d).length}/${it.length}`, lk.length && `🔗 ${lk.length}`, t.note].filter(Boolean).join(' · ');
+        return `<div class="task ${ok ? 'done' : ''} ${S.just === t.id ? 'just' : ''}" data-sort="${t.id}" style="--c:${d.color}">
+          <button class="tk" role="checkbox" aria-checked="${ok}" data-act="tick" data-id="${t.id}"><span class="box">${ok ? '✓' : ''}</span>
+            <span class="tx"><span class="ln">${t.priority?'★ ':''}${esc(t.text)}</span>${meta ? `<small class="ln">${esc(meta)}</small>` : ''}</span></button>
+          ${goal>1&&progress>0?`<button class="ib" data-act="undoTick" data-id="${t.id}" aria-label="Retirer une occurrence">↶</button>`:''}<button class="ib" data-act="taskform" data-id="${t.id}" aria-label="Modifier">${icon('edit')}</button>${priorityView?'':`<span class="grip" aria-label="Déplacer">${icon('grip')}</span>`}</div>`;
+}
+function archiveList(){
+  const archived=S.domains.filter(d=>d.closedAt);
+  return archived.length?`<details id="closed-domains" class="card reveal"><summary>Catégories clôturées (${archived.length})</summary>
+    ${archived.map(d=>`<div class="row"><span>${esc(d.emoji)} ${esc(d.name)}</span><button class="cp" data-act="archive" data-id="${esc(d.id)}">Rouvrir</button></div>`).join('')}</details>`:'';
+}
+function historyHTML(){
+  const terms=emojiWords(S.historyQuery||''), days={};
+  S.logs.forEach(l=>{
+    const text=emojiWords([l.note,l.sub,dom(l.domainId).name,dk(l.ts)].filter(Boolean).join(' ')).join(' ');
+    if(terms.every(term=>text.includes(term)))(days[dk(l.ts)]??=[]).push(l);
+  });
+  return Object.keys(days).sort().reverse().map(k=>`<div class="day">${fr(k+'T12:00',{weekday:'long',day:'numeric',month:'long'})}
+    <small>· ${days[k].length}</small></div><div class="card">${days[k].map(logRow).join('')}</div>`).join('')
+    || '<p class="mu">Aucune activité trouvée.</p>';
+}
 const V = {
   tasks() {
     if (!S.domains.length) return `<div class="empty"><p>Crée ta première catégorie (Sport, Lecture, Travail…) pour y ranger tes tâches.</p><button class="big" data-act="domform" data-id="">＋ Créer une catégorie</button></div>`;
     const n = S.logs.filter(l => dk(l.ts) === dk(Date.now())).length;
     const hello = `<p class="hello">${n ? `✨ ${n} chose${n > 1 ? 's' : ''} faite${n > 1 ? 's' : ''} aujourd’hui` : 'Prêt pour la journée 🌿'}</p>`;
-    const cards = S.domains.map(d => {
+    const cards = activeDomains().map(d => {
       const T = S.tasks.filter(t => t.domainId === d.id && visible(t)).sort((a, b) => ord(a) - ord(b));
       const fold = S.fold.has(d.id), nd = T.filter(isDone).length;
-      const rows = T.map(t => {
-        const ok = isDone(t), sub = { daily: 'Tous les jours', weekly: 'Chaque semaine', monthly: 'Chaque mois' }[repeatOf(t)];
-        const it = t.items || [], lk = t.links || [];
-        const meta = [sub && '🔁 ' + sub, it.length && `☑ ${it.filter(x => x.d).length}/${it.length}`, lk.length && `🔗 ${lk.length}`, t.note].filter(Boolean).join(' · ');
-        return `<div class="task ${ok ? 'done' : ''} ${S.just === t.id ? 'just' : ''}" data-sort="${t.id}" style="--c:${d.color}">
-          <button class="tk" role="checkbox" aria-checked="${ok}" data-act="tick" data-id="${t.id}"><span class="box">${ok ? '✓' : ''}</span>
-            <span class="tx"><span class="ln">${esc(t.text)}</span>${meta ? `<small class="ln">${esc(meta)}</small>` : ''}</span></button>
-          <button class="ib" data-act="taskform" data-id="${t.id}" aria-label="Modifier">${icon('edit')}</button><span class="grip" aria-label="Déplacer">${icon('grip')}</span></div>`;
-      }).join('');
+      const rows = T.map(t=>taskRow(t,d)).join('');
       return `<section class="card ${fold ? 'fold' : ''}" data-sort="${d.id}" style="--c:${d.color}">
         <div class="row hd"><button class="fold-toggle" data-act="fold" data-id="${d.id}" aria-expanded="${!fold}"><span><strong>${esc(d.emoji)} ${esc(d.name)}</strong> ${T.length ? `<small>${nd}/${T.length}</small>` : ''}</span>${icon('down')}</button><span class="ctl"><button class="ib" data-act="domform" data-id="${d.id}" aria-label="Modifier la catégorie">${icon('edit')}</button><span class="grip" aria-label="Déplacer la catégorie">${icon('grip')}</span></span></div>
         <div class="tl">${rows}<div class="add"><input data-add="${d.id}" placeholder="＋ Ajouter une tâche" maxlength="120" enterkeyhint="done" aria-label="Ajouter une tâche dans ${esc(d.name)}"></div></div></section>`;
     }).join('');
-    return hello + `<div id="doms">${cards}</div><button class="cp" data-act="domform" data-id="">＋ Nouvelle catégorie</button>`;
+    return hello + `<div id="doms">${cards}</div><button class="cp" data-act="domform" data-id="">＋ Nouvelle catégorie</button>${archiveList()}`;
+  },
+  prios() {
+    const tasks=S.tasks.filter(t=>t.priority&&!isDone(t)&&!dom(t.domainId).closedAt)
+      .sort((a,b)=>a.priority-b.priority||ord(a)-ord(b));
+    return `<h2>Priorités</h2>${tasks.length?tasks.map((t,i)=>`<section class="card" style="--c:${esc(dom(t.domainId).color)}">
+      <div class="row"><small>${esc(dom(t.domainId).name)}</small><div class="ctl">
+        <button class="ib" data-act="priorityMove" data-id="${esc(t.id)}" data-dir="-1" aria-label="Monter" ${i===0?'disabled':''}>↑</button>
+        <button class="ib" data-act="priorityMove" data-id="${esc(t.id)}" data-dir="1" aria-label="Descendre" ${i===tasks.length-1?'disabled':''}>↓</button>
+      </div></div>${taskRow(t,dom(t.domainId),true)}</section>`).join(''):'<p class="mu">Active « Prioritaire » dans une tâche pour la retrouver ici.</p>'}`;
   },
   stats() {
     const t0 = dk(Date.now()), ws = weekStart(), M = S.range === 'month';
@@ -412,7 +461,7 @@ const V = {
     const parts = S.domains.map(d => [d, L.filter(l => l.domainId === d.id).length]).filter(p => p[1]).map(([d, k]) => `${k} en ${esc(d.name.toLowerCase())}`);
     const msg = parts.length ? `Aujourd’hui : ${parts.join(', ')}` : 'Une page blanche, prête à accueillir ta journée.';
     // Cette semaine, par catégorie, avec barre d'objectif si défini
-    const rows = S.domains.filter(d => d.goal > 0).map(d => {
+    const rows = activeDomains().filter(d => d.goal > 0).map(d => {
       const k = W.filter(l => l.domainId === d.id).length;
       return `<section class="card" style="--c:${d.color}"><div class="row"><h2>${d.emoji} ${esc(d.name)}</h2><b>${k}${d.goal ? ' / ' + d.goal : ''}</b></div>
         ${d.goal ? `<div class="bar"><i style="width:${Math.min(100, k / d.goal * 100)}%"></i></div>` : ''}
@@ -442,20 +491,19 @@ const V = {
     const pie = `<div class="card"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Répartition</h2><div class="chips" style="margin:0"><button class="cp sm ${PM ? '' : 'on'}" data-act="pie" data-v="week">Semaine</button><button class="cp sm ${PM ? 'on' : ''}" data-act="pie" data-v="month">Mois</button></div></div>
       ${PL.length ? `<div class="donut"><svg viewBox="0 0 120 120" role="img" aria-label="Répartition par catégorie">${arcs}<text x="60" y="66" text-anchor="middle" font-size="20" font-weight="800" fill="currentColor">${PL.length}</text></svg>
       <div class="lgd">${slices.map(({ d, k }) => `<div style="--c:${d.color}"><i></i><span>${d.emoji} ${esc(d.name)}</span><b style="margin-left:auto">${Math.round(k / PL.length * 100)} %</b></div>`).join('')}</div></div>` : '<p class="mu" style="margin:0">Rien d’enregistré sur cette période pour l’instant.</p>'}</div>`;
-    // Historique par jour
-    const byDay = {}; S.logs.forEach(l => (byDay[dk(l.ts)] ||= []).push(l));
-    const list = Object.keys(byDay).sort().reverse().map(k => `<div class="day">${fr(k + 'T12:00', { weekday: 'long', day: 'numeric', month: 'long' })} <small>· ${byDay[k].length}</small></div><div class="card">${byDay[k].map(logRow).join('')}</div>`).join('');
     return `<h2 style="margin:0 0 8px">Tâches complétées</h2><div class="card hero"><div><b>${L.length}</b><small>aujourd’hui</small></div><div><b>${W.length}</b><small>cette semaine</small></div><div><b>${Mo.length}</b><small>ce mois</small></div></div>
       <p class="hello">${msg}</p><h2 style="margin:6px 0 8px">🎯 Objectifs de la semaine</h2>${rows || '<p class="mu" style="margin:0 0 12px">Aucun objectif défini : ajoute-en un depuis une catégorie (✎) pour suivre ta semaine.</p>'}
       <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Tâches faites</h2><div class="chips" style="margin:0"><button class="cp sm ${M ? '' : 'on'}" data-act="range" data-v="week">Semaines</button><button class="cp sm ${M ? 'on' : ''}" data-act="range" data-v="month">Mois</button></div></div>
       <svg viewBox="0 0 340 142" width="100%" role="img" aria-label="Tâches faites par ${M ? 'mois' : 'semaine'}">${bars}</svg></div>${pie}
-      <h2 style="margin-top:18px">Historique</h2>${list || '<p class="mu">Ton historique se remplira au fil des jours.</p>'}`;
+      <h2 style="margin-top:18px">Historique</h2><input type="search" id="history-search" placeholder="Rechercher une tâche ou une catégorie" aria-label="Rechercher dans l’historique" value="${esc(S.historyQuery||'')}"><div id="history-results">${historyHTML()}</div>`;
   }
 };
 
 function render() {
   if (drag) return;                      // pas de redessin pendant un glisser-déposer
   const el = $('#app'), y = scrollY;
+  const historyFocused=document.activeElement?.id==='history-search';
+  const archivesOpen=$('#closed-domains')?.open;
   const keep = [...el.querySelectorAll('[data-add]')].map(i => ({ id: i.dataset.add, v: i.value, f: i === document.activeElement }));
   if (!S.user) {
     el.innerHTML = `<main class="login"><div class="login-panel"><h1>To-do list</h1><p>Coche tes tâches, regarde tout ce que tu accomplis.</p>
@@ -465,12 +513,14 @@ function render() {
   }
   const n = streak();
   const st = n > 1 ? `🌱 ${n} jours d’affilée` : n === 1 ? '🌱 Nouvelle série' : '🌱 Nouvelle série à lancer';
-  const tabs = [['tasks', 'Tâches'], ['stats', 'Statistiques']];
+  const tabs = [['tasks', 'Tâches'], ['stats', 'Statistiques'], ['prios','Prios']];
   el.innerHTML = `<header><h1>To-do list</h1><span class="st">${st}</span><button class="ib" data-act="settings" aria-label="Réglages">${icon('settings')}</button></header>
     <main>${V[S.view]()}</main>
-    ${S.view === 'tasks' && S.domains.length ? `<button class="fab" data-act="taskform" data-id="" aria-label="Ajouter une tâche">${icon('add')}</button>` : ''}
+    ${S.view === 'tasks' && activeDomains().length ? `<button class="fab" data-act="taskform" data-id="" aria-label="Ajouter une tâche">${icon('add')}</button>` : ''}
     <nav>${tabs.map(t => `<button ${S.view === t[0] ? 'class="on" aria-current="page"' : ''} data-act="tab" data-v="${t[0]}">${icon(t[0])}<span>${t[1]}</span></button>`).join('')}</nav>`;
   keep.forEach(k => { const i = el.querySelector(`[data-add="${CSS.escape(k.id)}"]`); if (i) { i.value = k.v; if (k.f) i.focus({ preventScroll: true }); } });
+  if(historyFocused)$('#history-search')?.focus({preventScroll:true});
+  if(archivesOpen&&$('#closed-domains'))$('#closed-domains').open=true;
   scrollTo(0, y);
 }
 
@@ -485,7 +535,7 @@ const close = () => { ov?.remove(); ov = null; };
 
 function settings() {
   sheet(`<h2>Réglages</h2>
-    <div class="chips"><button class="cp" data-act="theme">🌓 Clair / sombre</button><button class="cp" data-act="export">⬇️ Exporter (JSON)</button><button class="cp" data-act="logout">Se déconnecter</button></div>
+    <div class="chips"><button class="cp" data-act="theme">🌓 Clair / sombre</button><button class="cp" data-act="export">⬇️ Exporter (JSON)</button><button class="cp" data-act="feedback">Suggestion pour Codex</button><button class="cp" data-act="logout">Se déconnecter</button></div>
     <small>Compte : ${esc(S.user.email)}<br>Identifiant (UID) : ${esc(S.uid)}</small>`);
 }
 
@@ -494,8 +544,35 @@ const A = {
   logout() { close(); signOut(auth); },
   tab({ v }) { S.view = v; render(); scrollTo(0, 0); },
   settings, close,
+  feedback() {
+    sheet(`<h2>Suggestion pour Codex</h2>
+      <p class="mu">Décris ton idée, puis copie-la dans ton chat Codex.</p>
+      <label for="feedback-text">Ta suggestion</label><textarea id="feedback-text" rows="5" maxlength="4000"></textarea>
+      <button class="big" data-act="copyFeedback">Copier pour Codex</button>`);
+  },
+  async copyFeedback() {
+    const field=$('#feedback-text'), text=field.value.trim();
+    if(!text)return field.focus();
+    const message='Suggestion pour ma to-do list (TheSwagMaster/todo-list)\n\n'+text;
+    try{await navigator.clipboard.writeText(message);toast('Suggestion copiée. Colle-la dans ton chat Codex.');}
+    catch{field.value=message;field.focus();field.select();toast('Copie le texte sélectionné.');}
+  },
   theme() { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyTheme(t); localStorage.setItem('theme', t); },
   tick({ id }) { toggle(id); },
+  undoTick({id}) { toggle(id,true); },
+  priorityMove({id,dir}) {
+    const tasks=S.tasks.filter(t=>t.priority&&!isDone(t)&&!dom(t.domainId).closedAt)
+      .sort((a,b)=>a.priority-b.priority||ord(a)-ord(b));
+    const index=tasks.findIndex(t=>t.id===id), next=index+Number(dir);
+    if(index<0||next<0||next>=tasks.length)return;
+    [tasks[index],tasks[next]]=[tasks[next],tasks[index]];
+    const batch=writeBatch(db);
+    tasks.forEach((task,i)=>batch.update(taskRef(task.id),{priority:i+1}));
+    batch.commit().catch(err);
+  },
+  archive({id}) {
+    saveDomains(S.domains.map(d=>d.id===id?{...d,closedAt:d.closedAt?null:Date.now()}:d));close();
+  },
   fold({ id }) { S.fold.has(id) ? S.fold.delete(id) : S.fold.add(id); localStorage.setItem('fold', JSON.stringify([...S.fold])); render(); },
   pie({ v }) { S.pie = v; render(); },
   range({ v }) { S.range = v; render(); },
@@ -504,11 +581,18 @@ const A = {
   taskform({ id }) {
     const t = id ? S.tasks.find(x => x.id === id) : { domainId: S.last, repeat: 'none', text: '' };
     F = { id: id || '', items: (t.items || []).map(x => ({ ...x })), links: [...(t.links || [])] };
-    const sel = S.domains.some(d => d.id === t.domainId) ? t.domainId : S.domains[0].id;
+    if(!t)return;
+    const domains=activeDomains();
+    if(!domains.length)return;
+    const sel=domains.some(d=>d.id===t.domainId)?t.domainId:domains[0].id;
     sheet(`<h2>${id ? 'Modifier la tâche' : 'Nouvelle tâche'}</h2>
       <input id="tt" placeholder="Ex. Courir 30 minutes" maxlength="120" value="${esc(t.text)}">
-      <select id="td" aria-label="Catégorie">${S.domains.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${x.emoji} ${esc(x.name)}</option>`).join('')}</select>
+      <select id="td" aria-label="Catégorie">${domains.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${x.emoji} ${esc(x.name)}</option>`).join('')}</select>
       <select id="tp" aria-label="Répétition">${[['none', 'Ponctuelle'], ['daily', 'Tous les jours'], ['weekly', 'Toutes les semaines'], ['monthly', 'Tous les mois']].map(([v, l]) => `<option value="${v}" ${v === repeatOf(t) ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label id="weekly-options" ${repeatOf(t)==='weekly'?'':'hidden'}>Occurrences par semaine
+        <input id="weekly-goal" type="number" min="1" max="28" step="1" value="${weeklyGoal(t)}" inputmode="numeric">
+      </label>
+      <label class="chk"><input type="checkbox" id="priority" ${t.priority?'checked':''}> Prioritaire</label>
       <textarea id="tn" rows="3" maxlength="500" placeholder="Note (facultatif)">${esc(t.note)}</textarea>
       <div id="ext">${extHTML()}</div>
       ${id ? '' : '<label class="chk"><input type="checkbox" id="tf"> Déjà fait</label>'}
@@ -520,6 +604,11 @@ const A = {
     pushItem(); pushLink();            // texte saisi mais pas encore ajouté avec ＋
     const o = { text: $('#tt').value.trim(), domainId: $('#td').value, repeat: $('#tp').value, perWeek: 0, note: $('#tn').value.trim(), items: F.items, links: F.links };
     if (!o.text) return;
+    const goal=$('#weekly-goal').valueAsNumber;
+    if(o.repeat==='weekly'&&(!Number.isInteger(goal)||goal<1||goal>28))return toast('Choisis entre 1 et 28 occurrences par semaine.');
+    const previous=S.tasks.find(t=>t.id===id);
+    o.weeklyGoal=o.repeat==='weekly'?goal:1;
+    o.priority=$('#priority').checked?(previous?.priority||Date.now()):null;
     S.last = o.domainId;
     if (id) updateDoc(taskRef(id), o).catch(err);
     else {
@@ -536,7 +625,7 @@ const A = {
 
   // --- Catégories ---
   domform({ id }) {
-    const d = S.domains.find(x => x.id === id) || { name: '', emoji: '⭐', color: COLORS[S.domains.length % COLORS.length], goal: 0 };
+    const d = S.domains.find(x => x.id === id) || { name: '', emoji: '⭐', color: COLORS.find(c=>!S.domains.some(d=>String(d.color).toLowerCase()===c.toLowerCase())) || COLORS[S.domains.length % COLORS.length], goal: 0 };
     sheet(`<h2>${id ? 'Modifier la catégorie' : 'Nouvelle catégorie'}</h2>
       <input id="dn" placeholder="Nom" aria-label="Nom de la catégorie" maxlength="40" value="${esc(d.name)}">
       <div class="emoji-picker">
@@ -550,6 +639,7 @@ const A = {
       <div class="chips" id="sws">${[...new Set([d.color, ...COLORS])].map(c => `<button class="sw ${c === d.color ? 'on' : ''}" style="--c:${c}" data-act="pickc" data-v="${c}" aria-label="Couleur"></button>`).join('')}<label class="sw cu" id="cu" aria-label="Couleur personnalisée"><input type="color" id="dcp" value="${d.color}"></label></div>
       <label>Objectif par semaine (nombre de tâches faites, 0 = aucun)</label><input id="dg" type="number" inputmode="numeric" min="0" value="${d.goal || 0}">
       <button class="big" data-act="saveDom" data-id="${id || ''}">Enregistrer</button>
+      ${id?`<button class="cp" data-act="archive" data-id="${id}">Clôturer la catégorie</button>`:''}
       ${id ? `<button class="ghost" data-act="delDom" data-id="${id}">Supprimer la catégorie</button>` : ''}`);
     renderEmojiResults();
     if (!id) setTimeout(() => $('#dn')?.focus(), 50);
@@ -566,7 +656,7 @@ const A = {
     const cu = $('#cu'); cu.style.setProperty('--c', v); cu.classList.toggle('on', !COLORS.includes(v));   // pastille « couleur libre »
   },
   saveDom({ id }) {
-    const o = { id: id || 'd' + Date.now().toString(36), name: $('#dn').value.trim(), emoji: $('#de').value.trim() || '⭐', color: $('#dc').value, goal: +$('#dg').value || 0 };
+    const o = { id: id || 'd' + Date.now().toString(36), name: $('#dn').value.trim(), emoji: $('#de').value.trim() || '⭐', color: $('#dc').value, goal: +$('#dg').value || 0, closedAt:S.domains.find(d=>d.id===id)?.closedAt||null };
     if (!o.name) return;
     saveDomains(id ? S.domains.map(x => x.id === id ? o : x) : [...S.domains, o]); close();
   },
@@ -589,8 +679,13 @@ const A = {
 document.addEventListener('click', e => { if (e.target.closest('.grip')) return; const b = e.target.closest('[data-act]'); if (b) A[b.dataset.act]?.(b.dataset); });
 // Sélecteur de couleur libre
 document.addEventListener('input', e => {
+  if(e.target.id==='history-search'){
+    S.historyQuery=e.target.value;
+    $('#history-results').innerHTML=historyHTML();
+  }
+  if(e.target.id==='tp')$('#weekly-options').hidden=e.target.value!=='weekly';
   if (e.target.id === 'dcp') A.pickc({ v: e.target.value });
-  if (e.target.id === 'emoji-search' || e.target.id === 'de') renderEmojiResults();
+  if (['emoji-search','de','dn'].includes(e.target.id)) renderEmojiResults();
 });
 
 /* ---- Liste à cocher et liens d'une tâche (sauvegardés tout de suite pour une tâche existante) ---- */
@@ -627,7 +722,7 @@ Object.assign(A, {
 function reorder(list, ids) {
   if (list.id === 'doms') {            // catégories
     const m = new Map(S.domains.map(d => [d.id, d]));
-    S.domains = ids.map(i => m.get(i)).filter(Boolean); saveDomains(S.domains);
+    S.domains = [...ids.map(i=>m.get(i)).filter(Boolean),...S.domains.filter(d=>d.closedAt)]; saveDomains(S.domains);
   } else ids.forEach((id, i) => {      // tâches d'une catégorie : champ « order »
     const t = S.tasks.find(x => x.id === id);
     if (t && t.order !== i) { t.order = i; updateDoc(taskRef(id), { order: i }).catch(err); }
@@ -708,7 +803,7 @@ document.addEventListener('keydown', e => {
    ============================================================ */
 onAuthStateChanged(auth, u => {
   unsubs.forEach(f => f()); unsubs = []; close();
-  S.user = u; S.uid = u?.uid; S.domains = []; S.logs = []; S.tasks = [];
+  S.user = u; S.uid = u?.uid; S.historyQuery=''; S.domains = []; S.logs = []; S.tasks = [];
   if (u) {
     const since = Date.now() - 370 * 864e5; // on synchronise les 12 derniers mois
     unsubs = [
