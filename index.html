@@ -232,6 +232,13 @@ label { display:block; font-size:.875rem; color:var(--mu); }
 #doms + button + details{margin-top:12px}
 [hidden]{display:none!important}
 button:disabled{opacity:.45;cursor:default}
+.priority-list { padding-block:4px; }
+.priority-list .task:first-child { border-top:0; }
+.priority-list .task { height:auto; min-height:56px; }
+.priority-list .tk { min-height:56px; padding-block:7px; }
+.priority-list .box { width:24px; height:24px; }
+.priority-list .task .ln:first-child { white-space:normal; overflow-wrap:anywhere; }
+.priority-list .grip .icon { width:18px; height:18px; }
 </style>
 </head>
 <body>
@@ -409,11 +416,11 @@ function taskRow(t,d,priorityView=false){
         const ok = isDone(t), sub = { daily: 'Tous les jours', weekly: 'Chaque semaine', monthly: 'Chaque mois' }[repeatOf(t)];
         const goal=weeklyGoal(t), progress=goal>1?currentWeekEntries(t).length:0;
         const it = t.items || [], lk = t.links || [];
-        const meta = [goal>1?`🔁 ${progress}/${goal} cette semaine`:sub && '🔁 ' + sub, it.length && `☑ ${it.filter(x => x.d).length}/${it.length}`, lk.length && `🔗 ${lk.length}`, t.note].filter(Boolean).join(' · ');
+        const meta = [priorityView&&d.name, goal>1?`🔁 ${progress}/${goal} cette semaine`:sub && '🔁 ' + sub, it.length && `☑ ${it.filter(x => x.d).length}/${it.length}`, lk.length && `🔗 ${lk.length}`, t.note].filter(Boolean).join(' · ');
         return `<div class="task ${ok ? 'done' : ''} ${S.just === t.id ? 'just' : ''}" data-sort="${t.id}" style="--c:${d.color}">
           <button class="tk" role="checkbox" aria-checked="${ok}" data-act="tick" data-id="${t.id}"><span class="box">${ok ? '✓' : ''}</span>
-            <span class="tx"><span class="ln">${t.priority?'★ ':''}${esc(t.text)}</span>${meta ? `<small class="ln">${esc(meta)}</small>` : ''}</span></button>
-          ${goal>1&&progress>0?`<button class="ib" data-act="undoTick" data-id="${t.id}" aria-label="Retirer une occurrence">↶</button>`:''}<button class="ib" data-act="taskform" data-id="${t.id}" aria-label="Modifier">${icon('edit')}</button>${priorityView?'':`<span class="grip" aria-label="Déplacer">${icon('grip')}</span>`}</div>`;
+            <span class="tx"><span class="ln">${t.priority&&!priorityView?'★ ':''}${esc(t.text)}</span>${meta ? `<small class="ln">${esc(meta)}</small>` : ''}</span></button>
+          ${goal>1&&progress>0?`<button class="ib" data-act="undoTick" data-id="${t.id}" aria-label="Retirer une occurrence">↶</button>`:''}<button class="ib" data-act="taskform" data-id="${t.id}" aria-label="Modifier">${icon('edit')}</button><span class="grip" aria-label="Déplacer">${icon('grip')}</span></div>`;
 }
 function archiveList(){
   const archived=S.domains.filter(d=>d.closedAt);
@@ -448,11 +455,9 @@ const V = {
   prios() {
     const tasks=S.tasks.filter(t=>t.priority&&!isDone(t)&&!dom(t.domainId).closedAt)
       .sort((a,b)=>a.priority-b.priority||ord(a)-ord(b));
-    return `<h2>Priorités</h2>${tasks.length?tasks.map((t,i)=>`<section class="card" style="--c:${esc(dom(t.domainId).color)}">
-      <div class="row"><small>${esc(dom(t.domainId).name)}</small><div class="ctl">
-        <button class="ib" data-act="priorityMove" data-id="${esc(t.id)}" data-dir="-1" aria-label="Monter" ${i===0?'disabled':''}>↑</button>
-        <button class="ib" data-act="priorityMove" data-id="${esc(t.id)}" data-dir="1" aria-label="Descendre" ${i===tasks.length-1?'disabled':''}>↓</button>
-      </div></div>${taskRow(t,dom(t.domainId),true)}</section>`).join(''):'<p class="mu">Active « Prioritaire » dans une tâche pour la retrouver ici.</p>'}`;
+    return `<h2>Priorités</h2>${tasks.length
+      ?`<div id="priorities" class="card priority-list">${tasks.map(t=>taskRow(t,dom(t.domainId),true)).join('')}</div>`
+      :'<p class="mu">Active « Prioritaire » dans une tâche pour la retrouver ici.</p>'}`;
   },
   stats() {
     const t0 = dk(Date.now()), ws = weekStart(), M = S.range === 'month';
@@ -513,7 +518,7 @@ function render() {
   }
   const n = streak();
   const st = n > 1 ? `🌱 ${n} jours d’affilée` : n === 1 ? '🌱 Nouvelle série' : '🌱 Nouvelle série à lancer';
-  const tabs = [['tasks', 'Tâches'], ['stats', 'Statistiques'], ['prios','Prios']];
+  const tabs = [['tasks', 'Tâches'], ['prios', 'Prios'], ['stats', 'Statistiques']];
   el.innerHTML = `<header><h1>To-do list</h1><span class="st">${st}</span><button class="ib" data-act="settings" aria-label="Réglages">${icon('settings')}</button></header>
     <main>${V[S.view]()}</main>
     ${S.view === 'tasks' && activeDomains().length ? `<button class="fab" data-act="taskform" data-id="" aria-label="Ajouter une tâche">${icon('add')}</button>` : ''}
@@ -560,16 +565,6 @@ const A = {
   theme() { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyTheme(t); localStorage.setItem('theme', t); },
   tick({ id }) { toggle(id); },
   undoTick({id}) { toggle(id,true); },
-  priorityMove({id,dir}) {
-    const tasks=S.tasks.filter(t=>t.priority&&!isDone(t)&&!dom(t.domainId).closedAt)
-      .sort((a,b)=>a.priority-b.priority||ord(a)-ord(b));
-    const index=tasks.findIndex(t=>t.id===id), next=index+Number(dir);
-    if(index<0||next<0||next>=tasks.length)return;
-    [tasks[index],tasks[next]]=[tasks[next],tasks[index]];
-    const batch=writeBatch(db);
-    tasks.forEach((task,i)=>batch.update(taskRef(task.id),{priority:i+1}));
-    batch.commit().catch(err);
-  },
   archive({id}) {
     saveDomains(S.domains.map(d=>d.id===id?{...d,closedAt:d.closedAt?null:Date.now()}:d));close();
   },
@@ -723,6 +718,10 @@ function reorder(list, ids) {
   if (list.id === 'doms') {            // catégories
     const m = new Map(S.domains.map(d => [d.id, d]));
     S.domains = [...ids.map(i=>m.get(i)).filter(Boolean),...S.domains.filter(d=>d.closedAt)]; saveDomains(S.domains);
+  } else if (list.id === 'priorities') {
+    const batch = writeBatch(db);
+    ids.forEach((id, i) => batch.update(taskRef(id), { priority: i + 1 }));
+    batch.commit().catch(err);
   } else ids.forEach((id, i) => {      // tâches d'une catégorie : champ « order »
     const t = S.tasks.find(x => x.id === id);
     if (t && t.order !== i) { t.order = i; updateDoc(taskRef(id), { order: i }).catch(err); }
