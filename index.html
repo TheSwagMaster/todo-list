@@ -27,8 +27,8 @@ main{max-width:560px;margin:auto;padding:max(16px,env(safe-area-inset-top)) 16px
 .top{display:flex;align-items:center;gap:12px;margin-bottom:18px}
 .top>div{flex:1;min-width:0}
 .top h1{margin:0;font-size:1.85rem;line-height:1.08;letter-spacing:-.035em;font-weight:800}
-.top p{margin:2px 0 0;color:var(--mu);text-transform:capitalize}
-.ring{position:relative;width:68px;height:68px;flex:none}
+.top p{margin:2px 0 0;color:var(--mu);text-transform:none}
+.top>.ring{position:relative;width:68px;height:68px;flex:none}
 .ring svg{width:100%;height:100%;transform:rotate(-90deg)}
 .ring circle{fill:none;stroke-width:6;stroke-linecap:round}
 .ring .bg{stroke:var(--ln)}.ring .fg{stroke:var(--ac);transition:stroke-dashoffset .5s ease}
@@ -78,7 +78,7 @@ h2 small{font-weight:400;color:var(--mu);font-size:.85rem}
 .heat{display:grid;grid-template-rows:repeat(7,1fr);grid-auto-flow:column;gap:4px;padding:8px 0}
 .heat i{aspect-ratio:1;border-radius:5px;background:var(--ac)}
 .lg{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--ln)}.lg:last-child{border:0}
-.day{margin:16px 0 0;font-weight:600;text-transform:capitalize}
+.day{margin:16px 0 0;font-weight:600;text-transform:none}
 .mu,.empty{color:var(--mu)}.empty{padding:14px 0}
 .btn{display:block;width:100%;min-height:48px;border-radius:14px;margin-top:14px;text-align:center;background:var(--ac);color:var(--on);font-weight:800;padding:8px}
 .btn.g{background:none;color:var(--mu);margin-top:4px}
@@ -124,7 +124,22 @@ summary{min-height:48px;display:flex;align-items:center;font-weight:600;cursor:p
 .lgd { flex:1; min-width:0; font-size:.875rem; }
 .lgd div { display:flex; align-items:center; gap:8px; min-height:28px; }
 .lgd i { width:10px; height:10px; border-radius:50%; background:var(--c); flex:none; }
-.lgd span{overflow-wrap:anywhere}.row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}.chip.on{background:var(--ac);color:white}</style>
+.lgd span{overflow-wrap:anywhere}.row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}.chip.on{background:var(--ac);color:white}.task>.grip{align-self:center}
+.progress-note{margin:-8px 0 16px;color:var(--mu);font-size:.87rem}
+.new-list{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:54px;margin:16px 0;border:1px dashed var(--ac);border-radius:16px;color:var(--ac);background:var(--sf);font-weight:700}
+.new-list .icon{width:21px;height:21px}
+.new-list:active{background:var(--ln)}
+.task-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.task-head h2{margin:0}.task-head button{font-size:1.6rem}
+@media(max-width:767px),(pointer:coarse) and (max-height:550px){
+ html:has(.task-head),body:has(.task-head){overflow:hidden}
+ .sh:has(.task-head){max-width:none;height:100dvh;max-height:none;border-radius:0;padding:env(safe-area-inset-top) 16px calc(10px + env(safe-area-inset-bottom));scrollbar-width:none;animation:none}
+ .sh:has(.task-head)::-webkit-scrollbar{display:none}
+ .task-head{position:sticky;top:0;background:var(--sf);z-index:1}
+ .sh:has(.task-head) summary{min-height:42px}
+ .sh:has(.task-head) details{margin:0}
+}
+</style>
 </head>
 <body>
 <main id="v"></main>
@@ -286,29 +301,31 @@ const topbar=(h,p,extra='')=>`<div class="top"><div><h1>${h}</h1><p>${p}</p></di
 
 const V={
   today(){
-    if(!activeDomains().length)return topbar('Bienvenue','')+noList();
+    if(!activeDomains().length)return topbar('To-do list','')+noList();
     const now=plus(0),tm=plus(1),T=S.tasks.filter(t=>!dom(t.domainId).closedAt&&visible(t)),hab=t=>['weekly','monthly'].includes(repeatOf(t));
     const Pr=T.filter(t=>t.priority&&!isDone(t)).sort((a,b)=>a.priority-b.priority||ord(a)-ord(b)), inP=new Set(Pr);
     const H=T.filter(t=>hab(t)&&!inP.has(t)), rest=T.filter(t=>!hab(t)&&!inP.has(t));
     const late=rest.filter(t=>t.due&&t.due<now&&!isDone(t));
     const R=rest.filter(t=>!late.includes(t)&&(repeatOf(t)==='daily'||t.due===now||(isDone(t)&&dk(t.doneAt)===now))).sort((a,b)=>isDone(a)-isDone(b)||ord(a)-ord(b));
     const N=rest.filter(t=>t.due===tm&&!isDone(t)), n=Pr.length+late.length+R.length, d=R.filter(isDone).length;
-    const msg=!n?'Rien de prévu':d===n?'Journée bouclée, bravo':`Encore ${n-d} à faire`;
-    return topbar(msg,fr(Date.now(),{weekday:'long',day:'numeric',month:'long'}),ring(d,n))
+    return topbar('To-do list',fr(Date.now(),{weekday:'long',day:'numeric',month:'long'}),ring(d,n))
+      +'<p class="progress-note">Tâches terminées sur le total du jour, priorités et retards inclus.</p>'
       +(Pr.length?`<h2>Priorités</h2><div class="card" id="priorities">${Pr.map(t=>taskRow(t,true)).join('')}</div>`:'')+sec('En retard',late)+sec('Aujourd’hui',R)+sec('Habitudes',H,'objectif de la semaine')+sec('Demain',N)
       +(!n&&!H.length&&!N.length?'<p class="empty">Ajoute une tâche avec la barre ci-dessous.</p>':'');
   },
   lists(){
     if(!S.domains.length)return topbar('Listes','')+noList();
     const ws=weekStart(),arch=S.domains.filter(d=>d.closedAt);
+    const active=S.tasks.filter(t=>!dom(t.domainId).closedAt);
+    const done=active.filter(isDone).length,open=active.length-done;
     const cards=activeDomains().map(d=>{
-      const T=S.tasks.filter(t=>t.domainId===d.id&&visible(t)).sort((a,b)=>ord(a)-ord(b)),fold=S.fold.has(d.id),nd=T.filter(isDone).length,k=S.logs.filter(l=>l.domainId===d.id&&l.ts>=ws).length;
-      return `<section class="card ${fold?'fold':''}" data-sort="${d.id}" style="--c:${d.color}"><div class="cathead"><button class="fold-toggle" data-act="fold" data-id="${d.id}" aria-expanded="${!fold}"><span>${esc(d.emoji)}</span><b>${esc(d.name)}</b><small>${d.goal?`${k}/${d.goal} cette semaine`:T.length?`${nd}/${T.length}`:''}</small>${icon('down')}</button>
+      const all=active.filter(t=>t.domainId===d.id),T=all.filter(visible).sort((a,b)=>ord(a)-ord(b)),fold=S.fold.has(d.id),nd=all.filter(isDone).length,k=S.logs.filter(l=>l.domainId===d.id&&l.ts>=ws).length;
+      return `<section class="card ${fold?'fold':''}" data-sort="${d.id}" style="--c:${d.color}"><div class="cathead"><button class="fold-toggle" data-act="fold" data-id="${d.id}" aria-expanded="${!fold}"><span>${esc(d.emoji)}</span><b>${esc(d.name)}</b><small>${d.goal?`${k}/${d.goal} cette semaine`:`${nd}/${all.length}`}</small>${icon('down')}</button>
         <button class="ib" data-act="domform" data-id="${d.id}" aria-label="Modifier la liste">${icon('edit')}</button><span class="grip" aria-label="Déplacer la liste">${icon('grip')}</span></div>
-        ${d.goal?`<div class="bar"><i style="width:${Math.min(100,k/d.goal*100)}%"></i></div>`:''}
+        <div class="bar"><i style="width:${Math.min(100,100*(d.goal?k/d.goal:nd/(all.length||1)))}%"></i></div>
         <div class="tl">${T.map(t=>taskRow(t,true)).join('')}<div class="addl"><input data-add="${d.id}" placeholder="＋ Ajouter une tâche" maxlength="120" enterkeyhint="done" aria-label="Ajouter une tâche dans ${esc(d.name)}"></div></div></section>`;
     }).join('');
-    return topbar('Listes',`${S.tasks.filter(t=>!dom(t.domainId).closedAt&&!isDone(t)).length} tâches ouvertes`)+`<div id="doms">${cards}</div><button class="chip" data-act="taskform" data-id="">＋ Nouvelle tâche</button><button class="chip" data-act="domform" data-id="">＋ Nouvelle liste</button>`
+    return topbar('Listes',`${open} tâche${open===1?'':'s'} ouverte${open===1?'':'s'} · ${done} complétée${done===1?'':'s'}`)+`<div id="doms">${cards}</div><button class="new-list" data-act="domform" data-id="">${icon('add')}Créer une liste</button>`
       +(arch.length?`<details id="closed" class="card"><summary>Listes clôturées (${arch.length})</summary>${arch.map(d=>`<div class="ci"><span>${esc(d.emoji)} ${esc(d.name)}</span><button class="chip" data-act="archive" data-id="${d.id}">Rouvrir</button></div>`).join('')}</details>`:'');
   },
   stats(){
@@ -388,20 +405,7 @@ const A={
   tab({v}){S.tab=v;render();scrollTo(0,0)},
   close,
   undo(){undo?.();undo=null;$('.toast')?.remove()},
-  settings(){sheet(`<h2>Réglages</h2><div class="chips"><button class="chip" data-act="theme">Thème clair / sombre</button><button class="chip" data-act="export">Exporter (JSON)</button><button class="chip" data-act="feedback">Suggestion</button><button class="chip" data-act="logout">Se déconnecter</button></div><p class="mu"><small>Compte : ${esc(S.user.email)}</small></p><button class="btn g" data-act="close">Fermer</button>`)},
-  feedback() {
-    sheet(`<h2>Suggestion pour Codex</h2>
-      <p class="mu">Décris ton idée, puis copie-la dans ton chat Codex.</p>
-      <label for="feedback-text">Ta suggestion</label><textarea id="feedback-text" rows="5" maxlength="4000"></textarea>
-      <button class="btn" data-act="copyFeedback">Copier pour Codex</button>`);
-  },
-  async copyFeedback() {
-    const field=$('#feedback-text'), text=field.value.trim();
-    if(!text)return field.focus();
-    const message='Suggestion pour ma to-do list (TheSwagMaster/todo-list)\n\n'+text;
-    try{await navigator.clipboard.writeText(message);toast('Suggestion copiée. Colle-la dans ton chat Codex.');}
-    catch{field.value=message;field.focus();field.select();toast('Copie le texte sélectionné.');}
-  },
+  settings(){sheet(`<h2>Réglages</h2><div class="chips"><button class="chip" data-act="theme">Thème clair / sombre</button><button class="chip" data-act="export">Exporter (JSON)</button><button class="chip" data-act="logout">Se déconnecter</button></div><p class="mu"><small>Compte : ${esc(S.user.email)}</small></p><button class="btn g" data-act="close">Fermer</button>`)},
   pie({ v }) { S.pie = v; render(); },
   range({ v }) { S.range = v; render(); },
   theme(){const t=document.documentElement.dataset.theme==='dark'?'light':'dark';applyTheme(t);localStorage.setItem('theme',t)},
@@ -427,7 +431,7 @@ const A={
     if(!t)return;const ds=activeDomains();if(!ds.length)return A.domform({id:''});
     F={id:id||'',items:(t.items||[]).map(x=>({...x})),links:[...(t.links||[])],o:{}};
     const sel=ds.some(d=>d.id===t.domainId)?t.domainId:ds[0].id,r=repeatOf(t);
-    sheet(`<h2>${id?'Modifier la tâche':'Nouvelle tâche'}</h2>
+    sheet(`<div class="task-head"><h2>${id?'Modifier la tâche':'Nouvelle tâche'}</h2><button class="ib" data-act="close" aria-label="Fermer">×</button></div>
       <input id="tt" placeholder="Ex. Courir 30 minutes" maxlength="120" value="${esc(t.text)}" aria-label="Titre">
       <select id="td" aria-label="Liste">${ds.map(x=>`<option value="${x.id}" ${x.id===sel?'selected':''}>${esc(x.emoji)} ${esc(x.name)}</option>`).join('')}</select>
       <select id="tp" aria-label="Répétition">${[['none','Ponctuelle'],['daily','Tous les jours'],['weekly','Toutes les semaines'],['monthly','Tous les mois']].map(([v,l])=>`<option value="${v}" ${v===r?'selected':''}>${l}</option>`).join('')}</select>
