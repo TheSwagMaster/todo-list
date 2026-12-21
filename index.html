@@ -143,6 +143,9 @@ summary{min-height:48px;display:flex;align-items:center;font-weight:600;cursor:p
 .switcher button{flex:1;background:transparent;border:none;border-radius:12px;min-height:44px}
 .switcher [aria-pressed=true]{background:var(--ac);color:var(--on)}
 .idea-tag{display:inline-block;color:var(--ac);background:var(--bg);border-radius:18px;padding:6px 12px;margin-bottom:18px}
+.idea-items{list-style:none;padding:0;margin:0 0 18px}
+.idea-items li{padding:9px 0;border-bottom:1px solid var(--ln);overflow-wrap:anywhere;white-space:pre-wrap}
+.idea-items span{color:var(--ac)}
 .idea-title,.idea-note,.idea-link{overflow-wrap:anywhere;white-space:pre-wrap}
 .idea-link{display:block;color:var(--ac);background:var(--bg);border-radius:12px;padding:14px;margin-bottom:10px}
 </style>
@@ -435,7 +438,7 @@ const A={
   taskform({id}){
     const t=id?S.tasks.find(x=>x.id===id):{domainId:S.last,repeat:'none',text:'',due:S.tab==='today'?plus(0):null};
     if(!t)return;const ds=activeDomains();if(!ds.length)return A.domform({id:''});
-    F={id:id||'',items:(t.items||[]).map(x=>({...x})),links:[...(t.links||[])],o:{}};
+    F={original:t,id:id||'',items:(t.items||[]).map(x=>({...x})),links:[...(t.links||[])],o:{}};
     const sel=ds.some(d=>d.id===t.domainId)?t.domainId:ds[0].id,r=repeatOf(t);
     sheet(`<div class="task-head"><h2>${id?'Modifier la tâche':'Nouvelle tâche'}</h2><button class="ib" data-act="close" aria-label="Fermer">×</button></div>
       <input id="tt" placeholder="Ex. Courir 30 minutes" maxlength="120" value="${esc(t.text)}" aria-label="Titre">
@@ -507,6 +510,23 @@ const heading=title=>`<div class="task-head"><h2>${esc(title)}</h2><button class
 function ideaRow(t){
  return `<div class="task" data-sort="${t.id}"><button class="body" data-act="idea" data-id="${t.id}"><span class="t">${esc(t.text)}</span>${t.links?.length?' ↗':''}</button><span class="grip" aria-label="Déplacer">${icon('grip')}</span></div>`;
 }
+function relatedContent(t){
+ const matches=S.tasks.filter(x=>x.id!==t.id&&nw((x.text||"").trim())===nw((t.text||"").trim())&&
+   (x.note||x.items?.length||x.links?.length));
+ if(!matches.length)return '';
+ return `<details><summary>Autres fiches du même nom (${matches.length})</summary>
+ ${matches.map(x=>`<section class="card"><h2>${esc(dom(x.domainId).name)}</h2>
+ ${x.note?`<p class="idea-note">${esc(x.note)}</p>`:''}
+ ${ideaChecklist(x)}
+ ${(x.links||[]).map(u=>`<p class="idea-note">${esc(u)}</p>`).join('')}
+ <button class="btn g" data-act="recover" data-id="${t.id}" data-source="${x.id}">Compléter les champs vides</button></section>`).join('')}</details>`;
+}
+function ideaChecklist(t){
+ if(!t.items?.length)return '';
+ return `<h2>Checklist</h2><ul class="idea-items">${t.items.map(item=>
+  `<li><span aria-label="${item.d?'Fait':'À faire'}">${item.d?'☑':'☐'}</span> ${esc(item.t??item.text??item)}</li>`
+ ).join('')}</ul>`;
+}
 function ideaData(){
  const text=$('#it').value.trim(),links=[];
  if(!text){$('#it').focus();return}
@@ -545,8 +565,9 @@ function conversion(t,toIdeas,draft){
    batch.set(cfgRef(),{domains:[...S.domains,d]},{merge:true});
   }else if(!destinations(toIdeas).some(d=>d.id===domainId))return toast('Choisis une liste');
   const {id,...before}=t,ref=copy?doc(col('tasks')):taskRef(id);
-  const next={...before,...draft,text,domainId,done:false,doneAt:null,logId:null,weekEntries:[],undoneAt:null,repeat:'none',perWeek:0,weeklyGoal:1,order:Date.now(),due:toIdeas?null:$('#dd').value||null,priority:!toIdeas&&$('#pr').checked?Date.now():null};
-  batch.set(ref,next);
+  const next={...draft,text,domainId,done:false,doneAt:null,logId:null,weekEntries:[],undoneAt:null,repeat:'none',perWeek:0,weeklyGoal:1,order:Date.now(),due:toIdeas?null:$('#dd').value||null,priority:!toIdeas&&$('#pr').checked?Date.now():null};
+  if(copy)batch.set(ref,{...before,...next});
+  else batch.update(ref,next);
   batch.commit().catch(err);
   close();S.tab='lists';S.ideas=toIdeas;S.fold.delete(domainId);render();scrollTo(0,0);
   toast(toIdeas?'Idée créée':'Tâche créée',()=>{
@@ -563,26 +584,50 @@ Object.assign(A,{
  mode({v}){S.ideas=v==='1';render()},
  idea({id}){
   const t=S.tasks.find(x=>x.id===id);if(!t)return;
-  const links=(t.links||[]).filter(u=>/^https?:\/\//i.test(u));
+  const links=t.links||[];
   sheet(heading(dom(t.domainId).name)+`<h1 class="idea-title">${esc(t.text)}</h1><span class="idea-tag">Idée</span>
    ${t.note?`<h2>Note</h2><p class="idea-note">${esc(t.note)}</p>`:''}
-   ${links.length?`<h2>Liens</h2>${links.map(u=>`<a class="idea-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">↗ ${esc(u)}</a>`).join('')}`:''}
+   ${ideaChecklist(t)}
+   ${links.length?`<h2>Liens</h2>${links.map(u=>!/^https?:\/\//i.test(u)?`<span class="idea-link">${esc(u)}</span>`:`<a class="idea-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">↗ ${esc(u)}</a>`).join('')}`:''}
+   ${relatedContent(t)}
    <button class="btn g" data-act="editIdea" data-id="${id}">Modifier</button>
    <button class="btn" data-act="convert" data-id="${id}">Convertir en tâche</button>`)
+ },
+ recover({id,source}){
+  const target=S.tasks.find(x=>x.id===id),other=S.tasks.find(x=>x.id===source);
+  if(!target||!other||!dom(target.domainId).ideas)return;
+  const patch={};
+  for(const key of ['note','links','items']){
+   if(!target[key]?.length&&other[key]?.length)patch[key]=other[key];
+  }
+  if(!Object.keys(patch).length)return toast('Aucun champ vide à compléter');
+  if(!confirm('Copier les informations manquantes depuis cette fiche ? Les deux fiches seront conservées.'))return;
+  updateDoc(taskRef(id),patch).catch(err);close()
  },
  editIdea({id}){
   const t=S.tasks.find(x=>x.id===id);
   sheet(heading('Modifier l’idée')+`<label>Titre<input id="it" maxlength="120" value="${esc(t.text)}"></label>
    <label>Note<textarea id="inote" rows="5">${esc(t.note)}</textarea></label>
+   ${ideaChecklist(t)}
    <label>Liens, un par ligne<textarea id="il" rows="4">${esc((t.links||[]).join('\n'))}</textarea></label>
-   <button class="btn" id="saveIdea">Enregistrer</button><button class="btn g" data-act="convert" data-id="${id}">Convertir en idée</button><button class="btn g" data-act="delTask" data-id="${id}">Supprimer l’idée</button>`);
+   <button class="btn" id="saveIdea">Enregistrer</button><button class="btn g" data-act="delTask" data-id="${id}">Supprimer l’idée</button>`);
   $('#saveIdea').onclick=()=>{const data=ideaData();if(data){updateDoc(taskRef(id),data).catch(err);close()}}
  },
  convert({id}){
   const t=S.tasks.find(x=>x.id===id);if(!t)return;
   const fromIdea=!!dom(t.domainId).ideas;
-  if(!fromIdea){pushItem();if($('#nl').value.trim()&&!pushLink())return}
-  conversion(t,!fromIdea,fromIdea?{text:t.text}:{text:$('#tt').value,note:$('#tn').value,items:F.items,links:F.links})
+  if(!fromIdea){
+   if($('#nl').value.trim()&&!pushLink())return;
+   pushItem();
+  }
+  const draft={text:fromIdea?t.text:$('#tt').value};
+  if(!fromIdea){
+   const note=$('#tn').value;
+   if(note!==(F.original.note||''))draft.note=note;
+   if(JSON.stringify(F.items)!==JSON.stringify(F.original.items||[]))draft.items=F.items;
+   if(JSON.stringify(F.links)!==JSON.stringify(F.original.links||[]))draft.links=F.links;
+  }
+  conversion(t,!fromIdea,draft)
  },
  convertList({id}){
   const d=dom(id);
@@ -611,7 +656,12 @@ function extHTML(){
     <div class="addrow"><input id="nl" type="url" placeholder="https://…" maxlength="500" autocapitalize="off" enterkeyhint="done"><button type="button" class="chip" data-act="addlink" aria-label="Ajouter">＋</button></div></details>`;
 }
 function refreshExt(f){const ni=$('#ni')?.value||'',nl=$('#nl')?.value||'';$('#ext').innerHTML=extHTML();$('#ni').value=ni;$('#nl').value=nl;if(f)$(f)?.focus()}
-const saveExt=()=>{if(F.id)updateDoc(taskRef(F.id),{items:F.items,links:F.links}).catch(err)};
+const saveExt=key=>{
+ if(!F.id)return;
+ const patch={[key]:structuredClone(F[key])};
+ F.original={...F.original,...patch};
+ updateDoc(taskRef(F.id),patch).catch(err)
+};
 function pushItem(){const i=$('#ni'),v=i?.value.trim();if(!v)return false;F.items.push({t:v,d:false});i.value='';return true}
 function pushLink(){
   const i=$('#nl');let v=i?.value.trim();if(!v)return false;
@@ -619,8 +669,8 @@ function pushLink(){
   try{const u=new URL(v);if(!/^https?:$/.test(u.protocol))throw 0;F.links.push(u.href);i.value='';return true}catch(e){toast('Lien invalide');return false}
 }
 Object.assign(A,{
-  additem(){if(pushItem()){saveExt();refreshExt('#ni')}},addlink(){if(pushLink()){saveExt();refreshExt('#nl')}},
-  citem({i}){F.items[+i].d=!F.items[+i].d;saveExt();refreshExt()},delitem({i}){F.items.splice(+i,1);saveExt();refreshExt()},dellink({i}){F.links.splice(+i,1);saveExt();refreshExt()}
+  additem(){if(pushItem()){saveExt('items');refreshExt('#ni')}},addlink(){if(pushLink()){saveExt('links');refreshExt('#nl')}},
+  citem({i}){F.items[+i].d=!F.items[+i].d;saveExt('items');refreshExt()},delitem({i}){F.items.splice(+i,1);saveExt('items');refreshExt()},dellink({i}){F.links.splice(+i,1);saveExt('links');refreshExt()}
 });
 
 /* Réorganiser (onglet Listes) : poignée ⋮⋮ au doigt, ligne entière à la souris */
