@@ -148,11 +148,13 @@ summary{min-height:48px;display:flex;align-items:center;font-weight:600;cursor:p
 .idea-items span{color:var(--ac)}
 .idea-title,.idea-note{overflow-wrap:anywhere;white-space:pre-wrap}
 .ci span.idea-link{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.categories button{display:flex;align-items:center;gap:12px;width:100%;min-height:50px;text-align:left;border-bottom:1px solid var(--ln);overflow-wrap:anywhere}
+.categories button:is(:hover,:focus-visible,:active){background:var(--bg);color:var(--ac)}
 </style>
 </head>
 <body>
 <main id="v"></main>
-<div class="qa" id="qa" hidden><div><input id="q" placeholder="Ajouter une tâche, ex. Courir demain #sport" enterkeyhint="done" maxlength="120" aria-label="Ajouter une tâche"><button data-act="add" aria-label="Ajouter"></button></div></div>
+<div class="qa" id="qa" hidden><div><input id="q" placeholder="Ajouter une tâche, ex. Courir demain #sport" enterkeyhint="done" maxlength="120" aria-label="Ajouter une tâche"><button data-act="chooseCategory" aria-label="Choisir la catégorie de la tâche"></button></div></div>
 <nav id="nav" aria-label="Navigation" hidden><div></div></nav>
 
 <script type="module">
@@ -327,14 +329,17 @@ const V={
     const ws=weekStart(),arch=S.domains.filter(d=>d.closedAt&&!!d.ideas===ideas);
     const active=S.tasks.filter(taskDomain);
     const done=active.filter(isDone).length,open=active.length-done;
-    const cards=destinations(ideas).map(d=>{
+    const lists=destinations(ideas);
+    let count=0;
+    const cards=lists.map(d=>{
       const all=S.tasks.filter(t=>t.domainId===d.id),T=all.filter(t=>ideas||visible(t)).sort((a,b)=>ord(a)-ord(b)),fold=S.fold.has(d.id),nd=all.filter(isDone).length,k=S.logs.filter(l=>l.domainId===d.id&&l.ts>=ws).length;
+      count+=all.length;
       return `<section class="card ${fold?'fold':''}" data-sort="${d.id}" style="--c:${d.color}"><div class="cathead"><button class="fold-toggle" data-act="fold" data-id="${d.id}" aria-expanded="${!fold}"><span>${esc(d.emoji)}</span><b>${esc(d.name)}</b><small>${ideas?'':d.goal?`${k}/${d.goal} cette semaine`:`${nd}/${all.length}`}</small>${icon('down')}</button>
         <button class="ib" data-act="domform" data-id="${d.id}" aria-label="Modifier la liste">${icon('edit')}</button><span class="grip" aria-label="Déplacer la liste">${icon('grip')}</span></div>
         <div class="bar" ${ideas?'hidden':''}><i style="width:${Math.min(100,100*(d.goal?k/d.goal:nd/(all.length||1)))}%"></i></div>
         <div class="tl">${T.map(t=>ideas?ideaRow(t):taskRow(t,true)).join('')}<div class="addl"><input data-add="${d.id}" placeholder="＋ Ajouter une ${ideas?'idée':'tâche'}" maxlength="120" enterkeyhint="done" aria-label="Ajouter dans ${esc(d.name)}"></div></div></section>`;
     }).join('');
-    return topbar('Listes',ideas?'':`${open} tâche${open===1?'':'s'} ouverte${open===1?'':'s'} · ${done} complétée${done===1?'':'s'}`)+switcher()+`<div id="doms">${cards}</div><button class="new-list" data-act="domform" data-id="">${icon('add')}Créer une liste</button>`
+    return topbar('Listes',ideas?`${count} idée${count===1?'':'s'} · ${lists.length} liste${lists.length===1?'':'s'}`:`${open} tâche${open===1?'':'s'} ouverte${open===1?'':'s'} · ${done} complétée${done===1?'':'s'}`)+switcher()+`<div id="doms">${cards}</div><button class="new-list" data-act="domform" data-id="">${icon('add')}Créer une liste</button>`
       +(arch.length?`<details id="closed" class="card"><summary>Listes clôturées (${arch.length})</summary>${arch.map(d=>`<div class="ci"><span>${esc(d.emoji)} ${esc(d.name)}</span><button class="chip" data-act="archive" data-id="${d.id}">Rouvrir</button></div>`).join('')}</details>`:'');
   },
   stats(){
@@ -423,13 +428,29 @@ const A={
   fold({id}){S.fold.has(id)?S.fold.delete(id):S.fold.add(id);localStorage.setItem('fold',JSON.stringify([...S.fold]));render()},
   archive({id}){saveDomains(S.domains.map(d=>d.id===id?{...d,closedAt:d.closedAt?null:Date.now()}:d));close()},
 
-  add(){
-    const i=$('#q');let v=i.value.trim(),ds=activeDomains();if(!v)return;
+  chooseCategory(){
+    const lists=activeDomains();
+    if(!lists.length)return A.domform({id:''});
+    const input=$('#q');
+    sheet(heading('Choisir une catégorie')+`
+      <input id="quickTitle" maxlength="120" aria-label="Titre de la tâche" placeholder="Ajouter une tâche" value="${esc(input.value)}">
+      <div class="categories">${lists.map(d=>`<button data-act="add" data-id="${esc(d.id)}"><span>${esc(d.emoji)}</span>${esc(d.name)}</button>`).join('')}</div>`);
+    $('#quickTitle').oninput=e=>{input.value=e.target.value};
+    if(!input.value.trim())$('#quickTitle').focus();
+  },
+  add({id}={}){
+    const i=$('#q');let v=i.value.trim(),ds=activeDomains();if(!v)return $('#quickTitle')?.focus();
     if(!ds.length)return A.domform({id:''});
     let d=ds.find(x=>x.id===S.last)||ds[0],due=S.tab==='today'?plus(0):null,pri=null;
     v=v.replace(/#(\S+)/,(m,n)=>{const f=ds.find(x=>nw(x.name).startsWith(nw(n)));if(!f)return m;d=f;return ''})
       .replace(/\bdemain\b/i,()=>{due=plus(1);return ''}).replace(/\baujourd[’']hui\b/i,()=>{due=plus(0);return ''}).replace(/\s*!\s*$/,()=>{pri=Date.now();return ''});
-    v=v.trim();if(!v)return;S.last=d.id;i.value='';
+    v=v.trim();if(!v)return toast('Saisis un titre de tâche');
+    if(id){
+      d=ds.find(x=>x.id===id);
+      if(!d)return toast('Cette catégorie est indisponible');
+      close();
+    }
+    S.last=d.id;i.value='';
     setDoc(doc(col('tasks')),{text:v,domainId:d.id,repeat:'none',perWeek:0,weeklyGoal:1,note:'',items:[],links:[],due,priority:pri,done:false,createdAt:Date.now()}).catch(err);
     toast('Ajoutée à '+d.name);
   },
