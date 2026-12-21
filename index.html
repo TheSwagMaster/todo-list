@@ -146,8 +146,8 @@ summary{min-height:48px;display:flex;align-items:center;font-weight:600;cursor:p
 .idea-items{list-style:none;padding:0;margin:0 0 18px}
 .idea-items li{padding:9px 0;border-bottom:1px solid var(--ln);overflow-wrap:anywhere;white-space:pre-wrap}
 .idea-items span{color:var(--ac)}
-.idea-title,.idea-note,.idea-link{overflow-wrap:anywhere;white-space:pre-wrap}
-.idea-link{display:block;color:var(--ac);background:var(--bg);border-radius:12px;padding:14px;margin-bottom:10px}
+.idea-title,.idea-note{overflow-wrap:anywhere;white-space:pre-wrap}
+.ci span.idea-link{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -510,6 +510,14 @@ const heading=title=>`<div class="task-head"><h2>${esc(title)}</h2><button class
 function ideaRow(t){
  return `<div class="task" data-sort="${t.id}"><button class="body" data-act="idea" data-id="${t.id}"><span class="t">${esc(t.text)}</span>${t.links?.length?' ↗':''}</button><span class="grip" aria-label="Déplacer">${icon('grip')}</span></div>`;
 }
+function linkRow(url,index){
+ const editable=Number.isInteger(index);
+ const label=esc(url.replace(/^https?:\/\/(www\.)?/i,''));
+ const link=/^https?:\/\//i.test(url)
+  ? `<a class="${editable?'task-link':'idea-link'}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+  : `<span class="idea-link">${esc(url)}</span>`;
+ return `<div class="ci">${link}${editable?`<button type="button" class="ib" data-act="dellink" data-i="${index}" aria-label="Supprimer">×</button>`:''}</div>`;
+}
 function relatedContent(t){
  const matches=S.tasks.filter(x=>x.id!==t.id&&nw((x.text||"").trim())===nw((t.text||"").trim())&&
    (x.note||x.items?.length||x.links?.length));
@@ -518,7 +526,7 @@ function relatedContent(t){
  ${matches.map(x=>`<section class="card"><h2>${esc(dom(x.domainId).name)}</h2>
  ${x.note?`<p class="idea-note">${esc(x.note)}</p>`:''}
  ${ideaChecklist(x)}
- ${(x.links||[]).map(u=>`<p class="idea-note">${esc(u)}</p>`).join('')}
+ ${(x.links||[]).map(u=>linkRow(u)).join('')}
  <button class="btn g" data-act="recover" data-id="${t.id}" data-source="${x.id}">Compléter les champs vides</button></section>`).join('')}</details>`;
 }
 function ideaChecklist(t){
@@ -588,7 +596,7 @@ Object.assign(A,{
   sheet(heading(dom(t.domainId).name)+`<h1 class="idea-title">${esc(t.text)}</h1><span class="idea-tag">Idée</span>
    ${t.note?`<h2>Note</h2><p class="idea-note">${esc(t.note)}</p>`:''}
    ${ideaChecklist(t)}
-   ${links.length?`<h2>Liens</h2>${links.map(u=>!/^https?:\/\//i.test(u)?`<span class="idea-link">${esc(u)}</span>`:`<a class="idea-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">↗ ${esc(u)}</a>`).join('')}`:''}
+   ${links.length?`<h2>Liens</h2>${links.map(u=>linkRow(u)).join('')}`:''}
    ${relatedContent(t)}
    <button class="btn g" data-act="editIdea" data-id="${id}">Modifier</button>
    <button class="btn" data-act="convert" data-id="${id}">Convertir en tâche</button>`)
@@ -652,7 +660,7 @@ function extHTML(){
     ${F.items.map((x,i)=>`<div class="ci"><button type="button" class="mini ${x.d?'on':''}" data-act="citem" data-i="${i}" aria-label="Cocher">${x.d?'✓':''}</button><span class="${x.d?'done':''}">${esc(x.t)}</span><button type="button" class="ib" data-act="delitem" data-i="${i}" aria-label="Supprimer">×</button></div>`).join('')}
     <div class="addrow"><input id="ni" placeholder="Ajouter un élément" maxlength="120" enterkeyhint="done"><button type="button" class="chip" data-act="additem" aria-label="Ajouter">＋</button></div></details>
   <details data-k="l" ${F.o.l||F.links.length?'open':''}><summary>Liens${F.links.length?` (${F.links.length})`:''}</summary>
-    ${F.links.map((u,i)=>`<div class="ci"><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u.replace(/^https?:\/\/(www\.)?/,''))}</a><button type="button" class="ib" data-act="dellink" data-i="${i}" aria-label="Supprimer">×</button></div>`).join('')}
+    ${F.links.map((u,i)=>linkRow(u,i)).join('')}
     <div class="addrow"><input id="nl" type="url" placeholder="https://…" maxlength="500" autocapitalize="off" enterkeyhint="done"><button type="button" class="chip" data-act="addlink" aria-label="Ajouter">＋</button></div></details>`;
 }
 function refreshExt(f){const ni=$('#ni')?.value||'',nl=$('#nl')?.value||'';$('#ext').innerHTML=extHTML();$('#ni').value=ni;$('#nl').value=nl;if(f)$(f)?.focus()}
