@@ -124,7 +124,7 @@ summary{min-height:48px;display:flex;align-items:center;font-weight:600;cursor:p
 .lgd { flex:1; min-width:0; font-size:.875rem; }
 .lgd div { display:flex; align-items:center; gap:8px; min-height:28px; }
 .lgd i { width:10px; height:10px; border-radius:50%; background:var(--c); flex:none; }
-.lgd span{overflow-wrap:anywhere}.row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}.chip.on{background:var(--ac);color:white}.task>.grip{align-self:center}
+.lgd span{overflow-wrap:anywhere}.row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}.chip.on{background:var(--ac);color:var(--on)}.task>.grip{align-self:center}
 .progress-note{margin:-8px 0 16px;color:var(--mu);font-size:.87rem}
 .new-list{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:54px;margin:16px 0;border:1px dashed var(--ac);border-radius:16px;color:var(--ac);background:var(--sf);font-weight:700}
 .new-list .icon{width:21px;height:21px}
@@ -392,6 +392,7 @@ function histHTML(days){
 }
 function render(){
   if(drag)return;
+  S.day=plus(0);
   const el=$('#v'),y=scrollY,on=!!S.user;
   $('#qa').hidden=!on||S.tab==='stats'||ideasMode(); $('#nav').hidden=!on;
   if(!on){el.innerHTML=`<div class="login"><div><h1>To-do list</h1><p class="mu">Coche tes tâches, regarde tout ce que tu accomplis.</p><button class="btn" data-act="login">Continuer avec Google</button></div></div>`;return}
@@ -406,20 +407,31 @@ function render(){
   scrollTo(0,y);
 }
 
+/* L'app peut rester ouverte la nuit : on réaffiche dès que la date locale change */
+const refreshDay=()=>{if(S.user&&S.day!==plus(0))render()};
+setInterval(refreshDay,60000);
+document.addEventListener('visibilitychange',refreshDay);
+window.addEventListener('focus',refreshDay);
+
 /* 5) FEUILLES ET ACTIONS */
+let saved='';
+const fields=()=>JSON.stringify([...ov.querySelectorAll('input[id],textarea[id],select[id]')].filter(e=>!['emoji-search','quickTitle'].includes(e.id)).map(e=>[e.id,e.type==='checkbox'?e.checked:e.value]));
 function sheet(h){
   $('.toast')?.remove();undo=null;
-  if(!ov){ov=document.createElement('div');ov.className='ov';ov.onclick=e=>{if(e.target===ov)close()};document.body.append(ov)}
+  if(!ov){ov=document.createElement('div');ov.className='ov';ov.onclick=e=>{if(e.target===ov)leave()};document.body.append(ov)}
   ov.innerHTML=`<div class="sh" role="dialog" aria-modal="true">${h}</div>`;
+  saved=fields();
 }
 const close=()=>{ov?.remove();ov=null};
+// Fermeture demandée par l'utilisateur : ne pas perdre une saisie non enregistrée
+const leave=()=>{if(!ov||fields()===saved||confirm('Fermer sans enregistrer tes modifications ?'))close()};
 const chip=(act,v,l,on)=>`<button type="button" class="chip" aria-pressed="${on}" data-act="${act}" data-v="${v}">${l}</button>`;
 
 const A={
   login(){signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>toast('Connexion impossible : '+e.code))},
   logout(){close();signOut(auth)},
   tab({v}){S.tab=v;render();scrollTo(0,0)},
-  close,
+  close:leave,
   undo(){undo?.();undo=null;$('.toast')?.remove()},
   settings(){sheet(`<h2>Réglages</h2><div class="chips"><button class="chip" data-act="theme">Thème clair / sombre</button><button class="chip" data-act="export">Exporter (JSON)</button><button class="chip" data-act="logout">Se déconnecter</button></div><p class="mu"><small>Compte : ${esc(S.user.email)}</small></p><button class="btn g" data-act="close">Fermer</button>`)},
   pie({ v }) { S.pie = v; render(); },
@@ -445,8 +457,11 @@ const A={
     if(!ds.length)return A.domform({id:''});
     let d=ds.find(x=>x.id===S.last)||ds[0],due=S.tab==='today'?plus(0):null,pri=null;
     v=v.replace(/#(\S+)/,(m,n)=>{const f=ds.find(x=>nw(x.name).startsWith(nw(n)));if(!f)return m;d=f;return ''})
-      .replace(/\bdemain\b/i,()=>{due=plus(1);return ''}).replace(/\baujourd[’']hui\b/i,()=>{due=plus(0);return ''}).replace(/\s*!\s*$/,()=>{pri=Date.now();return ''});
-    v=v.trim();if(!v)return toast('Saisis un titre de tâche');
+      .replace(/(?:\bpour\s+)?\bapr[eè]s[-\s]demain\b/i,()=>{due=plus(2);return ''})
+      .replace(/(?:\bpour\s+)?\bdemain\b/i,()=>{due=plus(1);return ''})
+      .replace(/(^|[\s(])(?:pour\s+)?aujourd[’']hui\b/i,(m,a)=>{due=plus(0);return a})
+      .replace(/\s*!\s*$/,()=>{pri=Date.now();return ''});
+    v=v.replace(/\s+/g,' ').trim();if(!v)return toast('Saisis un titre de tâche');
     if(id){
       d=ds.find(x=>x.id===id);
       if(!d)return toast('Cette catégorie est indisponible');
@@ -485,10 +500,9 @@ const A={
     if(!o.text)return $('#tt').focus();
     const goal=$('#wg').valueAsNumber;
     if(o.repeat==='weekly'&&(!Number.isInteger(goal)||goal<1||goal>28))return toast('Choisis entre 1 et 28 occurrences par semaine.');
-    const prev=S.tasks.find(t=>t.id===id);
     o.weeklyGoal=o.repeat==='weekly'?goal:1;o.due=o.repeat==='none'?$('#dd').value||null:null;
-    o.priority=$('#pr').checked?(prev?.priority||Date.now()):null;S.last=o.domainId;
-    if(id)updateDoc(taskRef(id),o).catch(err);
+    o.priority=$('#pr').checked?(F.original.priority||Date.now()):null;S.last=o.domainId;
+    if(id)saveChanges(id,taskChanges(F.original,o));
     else{const r=taskRef(doc(col('tasks')).id);setDoc(r,{...o,done:false,createdAt:Date.now()}).catch(err);
       if($('#tf').checked){S.tasks=[...S.tasks,{id:r.id,...o,done:false,createdAt:Date.now()}];toggle(r.id)}}
     close();
@@ -526,6 +540,21 @@ const A={
     a.download=`todo-list-${dk(Date.now())}.json`;a.click();
   }
 };
+// N'écrire que ce qui a changé dans la fiche, pour garder les ajouts faits entre-temps sur un autre appareil
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const saveChanges=(id,patch)=>{if(Object.keys(patch).length)updateDoc(taskRef(id),patch).catch(err)};
+function taskChanges(t,o){
+  const patch={};
+  if(o.text!==(t.text||'').trim())patch.text=o.text;
+  if(o.domainId!==t.domainId)patch.domainId=o.domainId;
+  if(o.note!==(t.note||'').trim())patch.note=o.note;
+  if(!!o.priority!==!!t.priority)patch.priority=o.priority;
+  if(!same(o.items,t.items||[]))patch.items=o.items;
+  if(!same(o.links,t.links||[]))patch.links=o.links;
+  if(!same([o.repeat,o.weeklyGoal,o.due],[repeatOf(t),weeklyGoal(t),t.due||null]))
+    Object.assign(patch,{repeat:o.repeat,perWeek:o.perWeek,weeklyGoal:o.weeklyGoal,due:o.due});
+  return patch;
+}
 const ideasMode=()=>S.tab==='lists'&&S.ideas;
 const destinations=ideas=>S.domains.filter(d=>!d.closedAt&&!!d.ideas===ideas);
 const taskDomain=t=>S.domains.some(d=>d.id===t.domainId&&!d.closedAt&&!d.ideas);
@@ -583,6 +612,7 @@ function conversion(t,toIdeas,draft){
  ${toIdeas?'':`<p>Échéance</p><div class="chips">${chip('dueset',plus(0),'Aujourd’hui',false)}${chip('dueset',plus(1),'Demain',false)}${chip('dueset','','Sans date',false)}</div><input type="date" id="dd"><label class="chk"><input type="checkbox" id="pr">Prioritaire</label>`}
  <label class="chk"><input type="checkbox" id="copy">Conserver une copie dans mes ${toIdeas?'tâches':'idées'}</label>
  <button class="btn" id="confirmConvert">Confirmer la conversion</button>`);
+ if(draft.text!==t.text||Object.keys(draft).length>1)saved='';
  $('#dest').onchange=()=>$('#newName').hidden=$('#dest').value!=='+';
  $('#confirmConvert').onclick=()=>{
   const text=$('#ct').value.trim(),copy=$('#copy').checked,name=$('#newName').value.trim();
@@ -643,7 +673,12 @@ Object.assign(A,{
    ${ideaChecklist(t)}
    <label>Liens, un par ligne<textarea id="il" rows="4">${esc((t.links||[]).join('\n'))}</textarea></label>
    <button class="btn" id="saveIdea">Enregistrer</button><button class="btn g" data-act="delTask" data-id="${id}">Supprimer l’idée</button>`);
-  $('#saveIdea').onclick=()=>{const data=ideaData();if(data){updateDoc(taskRef(id),data).catch(err);close()}}
+  $('#saveIdea').onclick=()=>{const data=ideaData();if(!data)return;
+   const patch={};
+   if(data.text!==(t.text||'').trim())patch.text=data.text;
+   if(data.note!==(t.note||'').trim())patch.note=data.note;
+   if(!same(data.links,t.links||[]))patch.links=data.links;
+   saveChanges(id,patch);close()}
  },
  convert({id}){
   const t=S.tasks.find(x=>x.id===id);if(!t)return;
@@ -755,7 +790,7 @@ document.addEventListener('click',e=>{if(Date.now()<noClick){e.stopPropagation()
 
 /* Clavier : Entrée = valider, Échap = fermer, Tab reste dans la fenêtre ouverte */
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&ov)return close();
+  if(e.key==='Escape'&&ov)return leave();
   if(e.key==='Tab'&&ov){const f=[...ov.querySelectorAll('button,input,select,textarea,summary,a')].filter(x=>!x.disabled&&x.offsetParent);if(!f.length)return;const a=f[0],z=f.at(-1);
     if(e.shiftKey&&document.activeElement===a){e.preventDefault();z.focus()}else if(!e.shiftKey&&document.activeElement===z){e.preventDefault();a.focus()}}
   if(e.key!=='Enter')return;
