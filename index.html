@@ -477,7 +477,8 @@ const A={
   },
   dueset({v}){$('#dd').value=v},
   saveTask({id}){
-    pushItem();pushLink();
+    if($('#nl').value.trim()&&!pushLink())return;
+    pushItem();
     const o={text:$('#tt').value.trim(),domainId:$('#td').value,repeat:$('#tp').value,perWeek:0,note:$('#tn').value.trim(),items:F.items,links:F.links};
     if(!o.text)return $('#tt').focus();
     const goal=$('#wg').valueAsNumber;
@@ -695,7 +696,7 @@ function pushItem(){const i=$('#ni'),v=i?.value.trim();if(!v)return false;F.item
 function pushLink(){
   const i=$('#nl');let v=i?.value.trim();if(!v)return false;
   if(!/^[a-z][a-z0-9+.-]*:/i.test(v))v='https://'+v;
-  try{const u=new URL(v);if(!/^https?:$/.test(u.protocol))throw 0;F.links.push(u.href);i.value='';return true}catch(e){toast('Lien invalide');return false}
+  try{const u=new URL(v);if(!/^https?:$/.test(u.protocol))throw 0;F.links.push(u.href);i.value='';return true}catch(e){toast('Lien invalide');i.focus();return false}
 }
 Object.assign(A,{
   additem(){if(pushItem()){saveExt('items');refreshExt('#ni')}},addlink(){if(pushLink()){saveExt('links');refreshExt('#nl')}},
